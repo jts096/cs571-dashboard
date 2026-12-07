@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Top 10 genre combinations by year</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 24px; color: #0b0b0b; background: #fcfcfb; }
+  .wrap { max-width: 1000px; margin: 0 auto; }
+  h2 { margin: 0 0 4px; font-size: 20px; }
+  .sub { color: #52514e; font-size: 13px; margin-bottom: 12px; min-height: 1.3em; }
+  #bar svg { width: 100%; height: auto; display: block; }
+  .axis text { fill: #52514e; font-size: 12px; }
+  .axis .domain, .axis line { stroke: #e4e3df; }
+  .grid line { stroke: #e4e3df; }
+  .grid .domain { display: none; }
+  .label { font-size: 13px; fill: #0b0b0b; }
+  .value, .axtitle, .empty { font-size: 12px; fill: #52514e; }
+  .empty { font-size: 14px; }
+  .tip { position: fixed; pointer-events: none; opacity: 0; background: #fff; border: 1px solid #52514e;
+         border-radius: 4px; padding: 6px 8px; font-size: 12px; line-height: 1.4; max-width: 280px; z-index: 10; }
+  .legend { margin-top: 8px; }
+  .legend span { display: inline-flex; align-items: center; margin: 0 14px 4px 0; font-size: 12px; color: #52514e; }
+  .legend i { width: 12px; height: 12px; margin-right: 5px; display: inline-block; border-radius: 2px; }
+  .error { background: #fff3f2; border: 1px solid #e34948; color: #0b0b0b; border-radius: 6px; padding: 14px 16px; font-size: 14px; }
+
+  /* ===== DEMO CONTROLS (delete this block, the #demo-controls div, and the DEMO script section) ===== */
+  #demo-controls { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 13px; color: #52514e;
+                   padding: 8px 10px; border: 1px dashed #e4e3df; border-radius: 6px; }
+  #demo-controls select { font: inherit; padding: 4px 8px; border: 1px solid #52514e; border-radius: 4px; background: #fff; color: #0b0b0b; }
+  #demo-controls button { font: inherit; padding: 4px 10px; border: 1px solid #52514e; border-radius: 4px; background: #fff; color: #0b0b0b; cursor: pointer; }
+  /* ===== END DEMO CONTROLS ===== */
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- ===== DEMO CONTROLS: standalone testing only. Delete when the line chart drives the year. ===== -->
+  <div id="demo-controls">
+    <label for="year">Demo year (the line chart's click will replace this):</label>
+    <select id="year"></select>
+    <button id="clear" type="button">Clear</button>
+  </div>
+  <!-- ===== END DEMO CONTROLS ===== -->
+
+  <h2 id="title"></h2>
+  <div class="sub" id="sub"></div>
+  <div id="bar"></div>
+  <div class="legend" id="legend"></div>
+  <div class="tip" id="tip"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script>
+// ---------------------------------------------------------------------------
+// CONFIG: change to "platform" to switch the second half of each pair.
+// ---------------------------------------------------------------------------
+const PAIR_FIELD = "publisher";   // "publisher" | "platform"
+
+const LAST_YEAR = 2016;           // only 4 games are dated later; 2016 is a partial year
+const PALETTE = ["#2a78d6","#eb6834","#1baf7a","#eda100","#e87ba4","#008300","#6250d6","#e34948"];
+const OTHER_GRAY = "#9a9992";
+
+// ---------------------------------------------------------------------------
+// INTEGRATION HOOK (teammate: read this)
+// From the line chart's year-click handler call:   window.drawTopCombos(year)
+// (year is a number, e.g. 2009). When the user deselects the year call:
+//                                                  window.clearTopCombos()
+// Both are safe to call before the CSV finishes loading; the latest call is
+// replayed once the data is ready. Neither depends on the demo control.
+// ---------------------------------------------------------------------------
+let pending = null;
+window.drawTopCombos = y => { pending = () => window.drawTopCombos(y); };
+window.clearTopCombos = () => { pending = () => window.clearTopCombos(); };
+
+const pairLabel = PAIR_FIELD;    // used in titles / tooltips
+const pairKey = PAIR_FIELD;
+
+const W = 960, H = 480;
+const margin = {top: 10, right: 56, bottom: 44, left: 300};
+const innerW = W - margin.left - margin.right, innerH = H - margin.top - margin.bottom;
+
+d3.csv("vg.csv", r => ({
+  name: r.Name, platform: r.Platform, year: r.Year === "N/A" ? NaN : +r.Year,
+  genre: r.Genre, publisher: r.Publisher, sales: +r.Global_Sales
+})).then(raw => {
+  // Colors: by overall genre sales rank across ALL rows (independent of year and of PAIR_FIELD).
+  const genreRank = d3.rollups(raw.filter(d => d.genre && d.genre !== "N/A"), v => d3.sum(v, d => d.sales), d => d.genre)
+    .sort((a, b) => d3.descending(a[1], b[1])).map(d => d[0]);
+  const color = g => { const i = genreRank.indexOf(g); return i >= 0 && i < 8 ? PALETTE[i] : OTHER_GRAY; };
+
+  // Drop rows with missing year, genre, or pair field; limit to <= LAST_YEAR.
+  const data = raw.filter(d => Number.isFinite(d.year) && d.year <= LAST_YEAR &&
+    d.genre && d.genre !== "N/A" && d[pairKey] && d[pairKey] !== "N/A");
+
+  const svg = d3.select("#bar").append("svg").attr("viewBox", `0 0 ${W} ${H}`)
+    .attr("preserveAspectRatio", "xMidYMid meet").attr("role", "img");
+  const plot = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+  const x = d3.scaleLinear().range([0, innerW]);
+  const y = d3.scaleBand().range([0, innerH]).padding(0.28);
+  const gGrid = plot.append("g").attr("class", "grid");
+  const gX = plot.append("g").attr("class", "axis").attr("transform", `translate(0,${innerH})`);
+  plot.append("text").attr("x", innerW / 2).attr("y", innerH + 36).attr("text-anchor", "middle")
+    .attr("class", "axtitle").text("Global sales in year (millions of copies)");
+  const empty = plot.append("text").attr("class", "empty").attr("x", innerW / 2).attr("y", innerH / 2)
+    .attr("text-anchor", "middle").style("display", "none").text("Select a year on the line chart to see its top combinations.");
+  const tip = d3.select("#tip");
+  const MAXLABEL = margin.left - 16;
+
+  const fit = (sel) => sel.each(function () {   // truncate with ellipsis if wider than the left margin
+    const el = d3.select(this), full = el.datum().genre + " · " + el.datum()[pairKey];
+    el.text(full);
+    let s = full;
+    while (this.getComputedTextLength() > MAXLABEL && s.length > 1) { s = s.slice(0, -1); el.text(s.trimEnd() + "…"); }
+  });
+
+  function render(top, year) {
+    const t = d3.transition().duration(500);
+    const has = top.length > 0;
+    empty.style("display", has ? "none" : null);
+    x.domain([0, has ? d3.max(top, d => d.total) * 1.1 : 1]);
+    y.domain(top.map(d => d.key));
+
+    gGrid.transition(t).call(d3.axisBottom(x).ticks(6).tickSize(innerH).tickFormat(""));
+    gX.transition(t).call(d3.axisBottom(x).ticks(6).tickSize(0).tickPadding(8));
+
+    plot.selectAll("rect.bar").data(top, d => d.key).join(
+      enter => enter.append("rect").attr("class", "bar").attr("x", 0).attr("width", 0)
+        .attr("y", d => y(d.key)).attr("height", y.bandwidth()).attr("fill", d => color(d.genre)),
+      update => update,
+      exit => exit.transition(t).attr("width", 0).remove())
+      .on("mousemove", (e, d) => tip.style("opacity", 1)
+        .style("left", Math.min(e.clientX + 14, innerWidth - 290) + "px").style("top", e.clientY + 14 + "px")
+        .html(`<b>${d.genre} · ${d[pairKey]}</b><br>${d.total.toFixed(1)} M copies<br>Top game: ${d.best.name} (${d.best.sales.toFixed(1)} M)`))
+      .on("mouseleave", () => tip.style("opacity", 0))
+      .transition(t).attr("y", d => y(d.key)).attr("height", y.bandwidth())
+      .attr("width", d => x(d.total)).attr("fill", d => color(d.genre));
+
+    plot.selectAll("text.label").data(top, d => d.key).join(
+      enter => enter.append("text").attr("class", "label").attr("x", -10).attr("text-anchor", "end").attr("dy", "0.35em")
+        .attr("y", d => y(d.key) + y.bandwidth() / 2).style("opacity", 0).call(fit),
+      update => update,
+      exit => exit.transition(t).style("opacity", 0).remove())
+      .transition(t).style("opacity", 1).attr("y", d => y(d.key) + y.bandwidth() / 2);
+
+    plot.selectAll("text.value").data(top, d => d.key).join(
+      enter => enter.append("text").attr("class", "value").attr("dy", "0.35em")
+        .attr("x", 6).attr("y", d => y(d.key) + y.bandwidth() / 2).style("opacity", 0),
+      update => update,
+      exit => exit.transition(t).style("opacity", 0).remove())
+      .text(d => d.total.toFixed(1))
+      .transition(t).style("opacity", 1).attr("x", d => x(d.total) + 6).attr("y", d => y(d.key) + y.bandwidth() / 2);
+
+    const genres = [...new Set(top.map(d => d.genre))];
+    d3.select("#legend").html(genres.map(g => `<span><i style="background:${color(g)}"></i>${g}</span>`).join(""));
+  }
+
+  window.drawTopCombos = function (year) {
+    year = +year;
+    const rows = data.filter(d => d.year === year);
+    const top = d3.rollups(rows,
+        v => ({ total: d3.sum(v, d => d.sales), best: d3.greatest(v, d => d.sales) }),
+        d => d.genre, d => d[pairKey])
+      .flatMap(([g, inner]) => inner.map(([p, v]) => ({ genre: g, [pairKey]: p, ...v, key: g + "|" + p })))
+      .sort((a, b) => d3.descending(a.total, b.total))
+      .slice(0, 10);
+
+    d3.select("#title").text(`Top 10 genre–${pairLabel} combinations, ${year}`);
+    d3.select("#sub").text(`Ranked by total global sales of all games in that genre and ${pairLabel}.` +
+      (year === LAST_YEAR ? " Note: 2016 is a partial year." : ""));
+    svg.attr("aria-label", top.length
+      ? `Horizontal bar chart of the top ${top.length} genre and ${pairLabel} combinations by global sales in ${year}, in millions of copies. ` +
+        top.map((d, i) => `${i + 1}. ${d.genre}, ${d[pairKey]}: ${d.total.toFixed(1)}`).join("; ") + "."
+      : `No sales data for ${year}.`);
+    render(top, year);
+  };
+
+  window.clearTopCombos = function () {
+    d3.select("#title").text(`Top 10 genre–${pairLabel} combinations`);
+    d3.select("#sub").text("No year selected.");
+    svg.attr("aria-label", "Bar chart is empty: no year selected.");
+    render([], null);
+  };
+
+  // ----- DEMO script section (delete along with the demo-controls block) -----
+  const years = [...new Set(data.map(d => d.year))].sort(d3.ascending);
+  const sel = d3.select("#year");
+  sel.selectAll("option").data(years).join("option").attr("value", d => d).text(d => d);
+  sel.property("value", 2009).on("change", e => window.drawTopCombos(+e.target.value));
+  d3.select("#clear").on("click", () => window.clearTopCombos());
+  // ----- END DEMO -----
+
+  if (pending) pending(); else window.drawTopCombos(2009);
+}).catch(err => {
+  console.error("Failed to load vg.csv:", err);
+  d3.select("#bar").html(`<div class="error"><b>Couldn't load vg.csv.</b> Open this folder with VS Code Live Server
+    (right-click index.html &gt; Open with Live Server). Pages opened with file:// can't read the CSV.</div>`);
+  d3.select("#demo-controls").style("display", "none");
+});
+</script>
+</body>
+</html>
