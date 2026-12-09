@@ -2,7 +2,9 @@
 
 An interactive D3 dashboard for exploring video game sales: a line chart of sales trends over time, linked to a bar chart that ranks the top genre–platform combinations in any year you click.
 
-## How to run
+**Live demo:** https://jts096.github.io/cs571-dashboard/
+
+## How to run locally
 No build step. The page loads `vg.csv`, so it must be served over http: double-clicking `index.html` (a `file://` page) will not work. Start a local server in this folder using any one of these:
 
 - **Python (macOS/Linux):** `python3 -m http.server 5500`
